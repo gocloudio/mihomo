@@ -104,11 +104,32 @@ curl --noproxy '*' -sS -i -X DELETE "$controller/pid-routes/$pid" \
   -H "Authorization: Bearer $secret"
 ```
 
-成功返回 `204 No Content`。绑定只影响此实例 TUN 中规则模式下的流量；已建立的 TCP 连接需要重新建立，UDP 出站节点需支持 UDP。绑定仅保存在内存中，重启 Mihomo 后需重新登记。更详细的接口说明见 [README](../README.md#从-cli-绑定或删除-pid)。
+成功返回 `204 No Content`。绑定只影响此实例 TUN 中规则模式下的流量；已建立的 TCP 连接需要重新建立，UDP 出站节点需支持 UDP。绑定仅保存在内存中，重启 Mihomo 后需重新登记。
+
+### PID 路由接口入参与出参
+
+两个接口仅在 macOS 上注册，地址使用配置项 `external-controller`。配置了 `secret` 时，请求均须携带 `Authorization: Bearer <secret>`。路径中的 `pid` 为当前仍在运行的进程 ID，必须是 `1` 到 `2147483647` 的十进制整数。
+
+| 方法与路径 | 入参 | 成功出参 |
+| --- | --- | --- |
+| `PUT /pid-routes/{pid}` | JSON 请求体 `{"proxy":"node-a"}`；`proxy` 为已加载的具体代理节点名，不接受代理组或内置动作。再次 PUT 同一 PID 会覆盖旧绑定。 | `204 No Content`，无响应体。 |
+| `DELETE /pid-routes/{pid}` | 无请求体；删除不存在的绑定也视为成功。 | `204 No Content`，无响应体。 |
+
+`PUT` 会确认 PID 对应的进程可查询，并查找指定节点。配置中的具体节点优先；若从订阅加载，该名称必须能唯一定位一个节点。两种请求的错误响应如下：
+
+| 状态码 | 响应体示例 | 原因 |
+| --- | --- | --- |
+| `400 Bad Request` | `{"message":"Invalid PID"}` | 路径中的 PID 无效。 |
+| `400 Bad Request` | `{"message":"Body invalid"}` | PUT 请求体不是有效 JSON。 |
+| `400 Bad Request` | `{"message":"expected a unique proxy node, got \"missing\""}` | PUT 指定的节点不存在、不是具体节点，或订阅节点名不唯一。 |
+| `400 Bad Request` | `{"message":"cannot read process 12345: ..."}` | PUT 无法读取指定 PID 的进程信息；具体系统错误会随环境变化。 |
+| `401 Unauthorized` | `{"message":"Unauthorized"}` | 已配置 `secret`，但 Bearer 密钥缺失或不正确。 |
+
+非 macOS 平台不会注册这两个路径。接口没有 GET 查询方法；需要修改绑定时再次 PUT，需要取消时 DELETE。
 
 ## 6. 完整配置参考
 
-下面完整收录仓库的 `docs/config.yaml`，保留其中的配置注释，并在上表说明各配置区块的用途。以 `#` 开头的配置项默认不启用。示例包含占位地址、凭据、证书、订阅 URL 和跨平台配置，不能直接作为可运行的生产配置。按实际需要选择并替换后，再使用第 4 节的 `-t` 命令检查。
+下面完整收录仓库的 `docs/config.yaml`，保留其中的配置注释，并在下表说明各配置区块的用途。以 `#` 开头的配置项默认不启用。示例包含占位地址、凭据、证书、订阅 URL 和跨平台配置，不能直接作为可运行的生产配置。按实际需要选择并替换后，再使用第 4 节的 `-t` 命令检查。
 
 | 配置项 | 备注 |
 | --- | --- |
