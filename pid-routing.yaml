@@ -1,0 +1,21 @@
+# macOS TUN 按 PID 分流示例。启动前替换控制密钥和代理地址。
+mode: rule # 使用规则模式，PID 绑定仅在此模式下生效
+external-controller: 127.0.0.1:9097 # 只在本机开放控制 API
+secret: "replace-with-a-long-random-secret" # 控制 API 的 Bearer 密钥
+
+tun:
+  enable: true # 接管系统流量
+  stack: gvisor # 使用构建时启用的 gVisor 网络栈
+  auto-route: true # 自动配置系统路由
+  auto-detect-interface: true # 自动识别出口网卡
+  dns-mode: disabled # 不修改系统 DNS 设置
+
+proxies:
+  - name: node-a # PID 绑定时使用的节点名
+    type: socks5
+    server: proxy.example.com # 替换为实际代理服务器
+    port: 1080 # 替换为实际端口
+    udp: true # 节点支持 UDP 时保留
+
+rules:
+  - MATCH,DIRECT # 未绑定 PID 的流量直连
