@@ -1,0 +1,87 @@
+# macOS PID 路由 API
+
+Mihomo 的本地控制器提供三个接口，用于把进程绑定到代理节点、设置 IPWO 粘性会话，以及删除绑定。
+
+## 调用前准备
+
+- 在 macOS 上运行 `pid-routing-macos` 分支的 Mihomo，开启 TUN 并使用 `mode: rule`。接口只影响进入该实例 TUN 的流量。安装和配置见[构建、配置与运行](BUILD_AND_RUN.md)。
+- 请求发往 `external-controller` 配置的地址。若配置了 `secret`，请求须携带 `Authorization: Bearer <secret>`。两个 `PUT` 请求都使用 `Content-Type: application/json`。
+- 路径中的 `{pid}` 是实际发起连接的进程 ID，范围为 `1` 到 `2147483647`。如果应用有独立的网络子进程，使用子进程的 PID。可用 `pgrep -fl '进程名'` 查找。
+
+## 接口一览
+
+| 方法与路径 | 请求体 | 作用 |
+| --- | --- | --- |
+| `PUT /pid-routes/{pid}` | `{"proxy":"node-a"}` | 绑定或更换代理节点。 |
+| `PUT /pid-routes/{pid}/ipwo` | `{"sid":"01234567","time":30}` | 为已绑定的 PID 设置 IPWO 会话。 |
+| `DELETE /pid-routes/{pid}` | 无 | 删除绑定和会话设置。 |
+
+三个接口成功时均返回 `204 No Content`，响应体为空。绑定和会话设置保存在内存中。Mihomo 或应用重启后，需要为当前 PID 重新登记。当前没有查询 PID 绑定的 `GET` 接口。
+
+## 调用示例
+
+先把下面的值换成当前环境的控制器地址、密钥和实际 PID。未配置 `secret` 时，可省略示例中的 `Authorization` 请求头。
+
+```sh
+controller=http://127.0.0.1:9097
+secret='replace-with-controller-secret'
+pid=12345
+```
+
+### 1. 绑定节点
+
+```sh
+curl --noproxy '*' -sS -i -X PUT "$controller/pid-routes/$pid" \
+  -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
+  --data '{"proxy":"node-a"}'
+```
+
+`proxy` 必须是已加载的具体节点名。代理组和 `DIRECT` 等内置动作不适用。与订阅节点同名时，优先使用配置文件中的节点。否则，订阅中的节点名必须唯一。可通过控制器的 `GET /proxies` 和 `GET /providers/proxies` 查找节点。
+
+对同一个 PID 再次调用绑定接口会覆盖原绑定，并清除该 PID 的 IPWO 会话设置。已有 TCP 连接仍使用原出站。UDP 需要出站节点支持 UDP，并使用已连接的 UDP 套接字。
+
+### 2. 设置 IPWO 粘性会话
+
+此步骤用于已绑定到 IPWO 账密 HTTP 或 SOCKS5 节点的 PID。普通节点可跳过。
+
+```sh
+curl --noproxy '*' -sS -i -X PUT "$controller/pid-routes/$pid/ipwo" \
+  -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
+  --data '{"sid":"01234567","time":30}'
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `sid` | 字符串 | 必填，8 位数字。用字符串保留前导零。 |
+| `time` | 整数 | 必填，粘性时长，单位为分钟，范围为 1 到 180。 |
+
+设置成功后，Mihomo 在该 PID 后续向上游拨号时使用新的 `sid` 和 `time`，继续使用原节点和网关。每个 PID 同时只有一套会话设置。顺序切换账号时，先调用此接口，收到 `204` 后关闭旧连接或清空旧连接池，再发起新登录。已有 TCP 连接和 SOCKS5 UDP 会话继续使用原凭据。
+
+`204` 表示 Mihomo 接受设置。IPWO 在后续连接认证时分配出口 IP。可让目标进程建立新连接并访问 IP 查询服务来确认出口。参见 [IPWO 粘性 IP 文档](https://docs.ipwo.net/huo-qu-yu-pei-zhi-dai-li/nian-xing-ip)。
+
+### 3. 删除绑定
+
+```sh
+curl --noproxy '*' -sS -i -X DELETE "$controller/pid-routes/$pid" \
+  -H "Authorization: Bearer $secret"
+```
+
+PID 没有绑定时，删除也返回 `204`。后续新连接恢复按普通规则分流，已有 TCP 连接继续使用原出站。
+
+## 常见错误
+
+失败时读取 JSON 响应里的 `message`。应用应根据 HTTP 状态码和当前步骤处理错误。下表中的 PID 和节点名仅为示例。
+
+| 状态码 | `message` 示例 | 排查方式 |
+| --- | --- | --- |
+| `400` | `Invalid PID` | 检查路径中的 PID 是否为有效整数。 |
+| `400` | `Body invalid` | 检查 JSON 格式，以及 `proxy`、`sid`、`time` 的类型。 |
+| `400` | `expected a unique proxy node, got "missing"` | 检查节点是否已加载，以及订阅节点是否同名。 |
+| `400` | `cannot read process 12345: ...` 或 `PID 12345 no longer matches its proxy binding` | 检查进程是否仍在运行，并为当前 PID 重新绑定。 |
+| `400` | `PID 12345 has no proxy binding` | 先绑定节点，再设置会话。 |
+| `400` | `IPWO sid must be an 8-digit string` 或 `IPWO time must be between 1 and 180 minutes` | 检查会话字段取值。 |
+| `400` | `IPWO session requires an HTTP or SOCKS5 node with username and password` | 检查节点协议和账密。 |
+| `401` | `Unauthorized` | 检查控制器的 Bearer 密钥。 |
+| `404` | — | 检查路径、运行平台和二进制版本。这些路径只在 macOS 上注册。 |
+
+接口返回成功但流量没有命中时，检查 TUN、规则模式和实际发起连接的 PID。可在 Mihomo 日志中查找 `match PID(12345) using node-a` 确认路由。

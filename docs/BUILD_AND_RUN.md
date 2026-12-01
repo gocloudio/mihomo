@@ -87,60 +87,7 @@ sudo "$PWD/bin/mihomo-darwin-arm64" -d "$PWD/pid-routing-data" -f "$PWD/pid-rout
 
 ## 5. macOS 按 PID 绑定节点
 
-在另一个终端查找实际发起网络连接的进程 PID，然后调用本机控制接口：
-
-```sh
-pgrep -fl '进程名'
-
-controller=http://127.0.0.1:9097
-secret='replace-with-a-long-random-secret'
-pid=12345
-
-curl --noproxy '*' -sS -i -X PUT "$controller/pid-routes/$pid" \
-  -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
-  --data '{"proxy":"node-a"}'
-
-curl --noproxy '*' -sS -i -X DELETE "$controller/pid-routes/$pid" \
-  -H "Authorization: Bearer $secret"
-```
-
-成功返回 `204 No Content`。绑定只影响此实例 TUN 中规则模式下的流量；已建立的 TCP 连接需要重新建立，UDP 出站节点需支持 UDP。绑定仅保存在内存中，重启 Mihomo 后需重新登记。
-
-### PID 路由接口入参与出参
-
-PID 路由接口仅在 macOS 上注册，地址使用配置项 `external-controller`。配置了 `secret` 时，请求均须携带 `Authorization: Bearer <secret>`。路径中的 `pid` 为当前仍在运行的进程 ID，必须是 `1` 到 `2147483647` 的十进制整数。
-
-| 方法与路径 | 入参 | 成功出参 |
-| --- | --- | --- |
-| `PUT /pid-routes/{pid}` | JSON 请求体 `{"proxy":"node-a"}`；`proxy` 为已加载的具体代理节点名，不接受代理组或内置动作。再次 PUT 同一 PID 会覆盖旧绑定。 | `204 No Content`，无响应体。 |
-| `DELETE /pid-routes/{pid}` | 无请求体；删除不存在的绑定也视为成功。 | `204 No Content`，无响应体。 |
-| `PUT /pid-routes/{pid}/ipwo` | JSON 请求体 `{"sid":"01234567","time":30}`；`sid` 为 8 位数字字符串，`time` 为 1 到 180 分钟的整数。PID 必须已绑定使用 IPWO 账密的 HTTP 或 SOCKS5 节点。 | `204 No Content`，无响应体。 |
-
-绑定接口会确认 PID 对应的进程可查询，并查找指定节点。配置中的具体节点优先；若从订阅加载，该名称必须能唯一定位一个节点。错误响应如下：
-
-| 状态码 | 响应体示例 | 原因 |
-| --- | --- | --- |
-| `400 Bad Request` | `{"message":"Invalid PID"}` | 路径中的 PID 无效。 |
-| `400 Bad Request` | `{"message":"Body invalid"}` | PUT 请求体不是有效 JSON。 |
-| `400 Bad Request` | `{"message":"expected a unique proxy node, got \"missing\""}` | PUT 指定的节点不存在、不是具体节点，或订阅节点名不唯一。 |
-| `400 Bad Request` | `{"message":"cannot read process 12345: ..."}` | PUT 无法读取指定 PID 的进程信息；具体系统错误会随环境变化。 |
-| `401 Unauthorized` | `{"message":"Unauthorized"}` | 已配置 `secret`，但 Bearer 密钥缺失或不正确。 |
-
-非 macOS 平台不会注册这些路径。接口没有 GET 查询方法；需要修改绑定时再次 PUT，需要取消时 DELETE。
-
-### 设置 IPWO 粘性会话
-
-先用现有绑定接口将 PID 绑定到使用 IPWO 账密的 HTTP 或 SOCKS5 节点。可直接使用 IPWO 控制台生成的用户名。沿用上文的 `controller`、`secret` 和 `pid`，设置会话：
-
-```sh
-curl --noproxy '*' -fsS -i -X PUT "$controller/pid-routes/$pid/ipwo" \
-  -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
-  --data '{"sid":"01234567","time":30}'
-```
-
-接口只更新此 PID 后续拨号使用的用户名中的 `sid` 和 `time`，节点、网关和地区参数保持原样。已有 TCP 连接和 SOCKS5 UDP 会话继续使用原凭据。顺序切换账号时，下游应在收到 `204` 后关闭旧连接或清空旧连接池，再发起登录。同一个 PID 同时只有一套会话设置。重新绑定或删除 PID 会清除它。
-
-PID 未绑定、会话参数无效或节点不支持时返回 `400 Bad Request`。IPWO 在新连接认证时根据 `sid` 分配出口，`204` 只表示 Mihomo 接受了设置。参见 [IPWO 粘性 IP 文档](https://docs.ipwo.net/huo-qu-yu-pei-zhi-dai-li/nian-xing-ip)。
+启动 Mihomo 后，按 [PID 路由 API](PID_ROUTING_API.md) 查找实际发起连接的进程 PID，并调用本机控制器绑定节点。独立文档包含请求示例、IPWO 粘性会话设置和错误排查。
 
 ## 6. 完整配置参考
 

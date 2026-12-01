@@ -22,7 +22,7 @@
 
 `pid-routing-macos` 分支可以把某个 macOS 进程的 TUN 流量绑定到指定代理节点。**发布和运行时使用 macOS 原生二进制。** 内核需要查询本机进程持有的套接字。macOS 上的 Docker Desktop 在 Linux 虚拟机中运行容器，容器里的 TUN 只能用于测试虚拟机内的网络路径，无法识别 Mac 宿主机应用的 PID。详见 [Docker Desktop 网络说明](https://docs.docker.com/desktop/features/networking/)。
 
-从环境准备到打包、配置和运行的步骤见 [构建、配置与运行](docs/BUILD_AND_RUN.md)。
+从环境准备到打包、配置和运行的步骤见[构建、配置与运行](docs/BUILD_AND_RUN.md)。绑定、设置 IPWO 会话和删除绑定的完整用法见 [PID 路由 API](docs/PID_ROUTING_API.md)。
 
 ### 构建和打包
 
