@@ -5,6 +5,7 @@ package route
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -29,7 +30,7 @@ import (
 func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 	// 本地代理在 CONNECT 成功后返回自己的节点名，测试据此核对连接实际经过的出站。
 	nodes := make(map[string]C.Proxy)
-	for _, name := range []string{"node-a", "node-b", "fallback"} {
+	for _, name := range []string{"node-a", "node-b", "fallback", "ipwo"} {
 		nodeName := name
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodConnect {
@@ -43,7 +44,15 @@ func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 			}
 			defer conn.Close()
 			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			_, _ = fmt.Fprintf(rw, "HTTP/1.1 200 Connection Established\r\n\r\n%s\n", nodeName)
+			label := nodeName
+			if nodeName == "ipwo" {
+				credentials, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(r.Header.Get("Proxy-Authorization"), "Basic "))
+				if err != nil {
+					t.Errorf("decode proxy credentials: %v", err)
+				}
+				label = string(credentials)
+			}
+			_, _ = fmt.Fprintf(rw, "HTTP/1.1 200 Connection Established\r\n\r\n%s\n", label)
 			_ = rw.Flush()
 			_, _ = io.Copy(io.Discard, rw)
 		}))
@@ -51,6 +60,7 @@ func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 		address := M.ParseSocksaddr(strings.TrimPrefix(server.URL, "http://"))
 		node, err := outbound.NewHttp(outbound.HttpOption{
 			Name: name, Server: address.Addr.String(), Port: int(address.Port),
+			UserName: "test_sid_123_custom_zone_US_sid_87654321_time_10", Password: "proxy-pass",
 		})
 		require.NoError(t, err)
 		nodes[name] = adapter.NewProxy(node)
@@ -72,14 +82,18 @@ func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 	require.NoError(t, err)
 
 	api := router(false, "test-secret", "", Cors{})
-	request := func(method string, pid int, body, token string, status int) {
+	requestPath := func(method string, pid int, suffix, body, token string, status int) {
 		t.Helper()
-		req := httptest.NewRequest(method, fmt.Sprintf("/pid-routes/%d", pid), strings.NewReader(body))
+		req := httptest.NewRequest(method, fmt.Sprintf("/pid-routes/%d%s", pid, suffix), strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+token)
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, req)
 		require.Equal(t, status, rec.Code, rec.Body.String())
+	}
+	request := func(method string, pid int, body, token string, status int) {
+		t.Helper()
+		requestPath(method, pid, "", body, token, status)
 	}
 
 	// 用同一路径的测试二进制启动两个进程，验证不同 PID 可以命中不同节点。
@@ -132,6 +146,25 @@ func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 	request(http.MethodDelete, pidA, "", "test-secret", http.StatusNoContent)
 	clientA(acceptTUN, "fallback")
 	clientB(acceptTUN, "node-b")
+
+	setIPWO := func(pid int, body, token string, status int) {
+		t.Helper()
+		requestPath(http.MethodPut, pid, "/ipwo", body, token, status)
+	}
+	session := `{"sid":"01234567","time":30}`
+	setIPWO(pidA, session, "test-secret", http.StatusBadRequest)
+	request(http.MethodPut, pidA, `{"proxy":"ipwo"}`, "test-secret", http.StatusNoContent)
+	request(http.MethodPut, pidB, `{"proxy":"ipwo"}`, "test-secret", http.StatusNoContent)
+	setIPWO(pidA, session, "wrong", http.StatusUnauthorized)
+	setIPWO(pidA, `{"sid":"invalid","time":30}`, "test-secret", http.StatusBadRequest)
+	setIPWO(pidA, `{"sid":"01234567","time":181}`, "test-secret", http.StatusBadRequest)
+	setIPWO(pidA, session, "test-secret", http.StatusNoContent)
+	clientA(acceptTUN, "test_sid_123_custom_zone_US_sid_01234567_time_30:proxy-pass")
+	clientB(acceptTUN, "test_sid_123_custom_zone_US_sid_87654321_time_10:proxy-pass")
+	setIPWO(pidA, `{"sid":"12345678","time":60}`, "test-secret", http.StatusNoContent)
+	clientA(acceptTUN, "test_sid_123_custom_zone_US_sid_12345678_time_60:proxy-pass")
+	request(http.MethodPut, pidA, `{"proxy":"ipwo"}`, "test-secret", http.StatusNoContent)
+	clientA(acceptTUN, "test_sid_123_custom_zone_US_sid_87654321_time_10:proxy-pass")
 }
 
 func TestPIDRouteClient(t *testing.T) {

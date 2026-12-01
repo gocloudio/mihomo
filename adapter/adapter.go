@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/queue"
 	"github.com/metacubex/mihomo/common/utils"
@@ -41,6 +42,14 @@ type Proxy struct {
 // Adapter implements C.Proxy
 func (p *Proxy) Adapter() C.ProxyAdapter {
 	return p.ProxyAdapter
+}
+
+func (p *Proxy) WithIPWOSession(session string) (C.Proxy, error) {
+	node, err := outbound.WithIPWOSession(p.ProxyAdapter, session)
+	if err != nil {
+		return nil, err
+	}
+	return NewProxy(node), nil
 }
 
 // AliveForTestUrl implements C.Proxy

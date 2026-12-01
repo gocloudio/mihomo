@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"syscall"
 	"time"
 
@@ -13,9 +14,10 @@ import (
 )
 
 type pidRoute struct {
-	startTime uint64
-	proxy     string
-	provider  *string // nil 表示配置中的全局节点。
+	startTime   uint64
+	proxy       string
+	provider    *string // nil 表示配置中的全局节点。
+	ipwoSession string
 }
 
 type pidRouteMatch struct {
@@ -56,6 +58,47 @@ func DeletePIDRoute(pid int32) {
 	configMux.Lock()
 	defer configMux.Unlock()
 	delete(pidRoutes, pid)
+}
+
+// SetPIDRouteIPWO sets the session for new connections on an existing PID route.
+func SetPIDRouteIPWO(pid int32, sid string, minutes int) error {
+	if len(sid) != 8 || strings.Trim(sid, "0123456789") != "" {
+		return errors.New("IPWO sid must be an 8-digit string")
+	}
+	if minutes < 1 || minutes > 180 {
+		return errors.New("IPWO time must be between 1 and 180 minutes")
+	}
+	configMux.Lock()
+	defer configMux.Unlock()
+	route, ok := pidRoutes[pid]
+	if !ok {
+		return fmt.Errorf("PID %d has no proxy binding", pid)
+	}
+	start, err := process.PIDStartTime(pid)
+	if err != nil || start != route.startTime {
+		return fmt.Errorf("PID %d no longer matches its proxy binding", pid)
+	}
+	proxy := route.currentProxy()
+	if proxy == nil {
+		return fmt.Errorf("proxy node %q for PID %d is unavailable", route.proxy, pid)
+	}
+	session := fmt.Sprintf("_sid_%s_time_%d", sid, minutes)
+	if _, err := withPIDRouteIPWOSession(proxy, session); err != nil {
+		return err
+	}
+	route.ipwoSession = session
+	pidRoutes[pid] = route
+	return nil
+}
+
+func withPIDRouteIPWOSession(proxy C.Proxy, session string) (C.Proxy, error) {
+	node, ok := proxy.(interface {
+		WithIPWOSession(string) (C.Proxy, error)
+	})
+	if !ok {
+		return nil, errors.New("proxy node does not support IPWO sessions")
+	}
+	return node.WithIPWOSession(session)
 }
 
 func prunePIDRoutes() {
@@ -147,22 +190,31 @@ func matchPIDRoute(metadata *C.Metadata) (pidRouteMatch, error) {
 	return matched, nil
 }
 
+// 只在绑定时选定的来源中查找当前节点。调用时须持有 configMux。
+func (route pidRoute) currentProxy() C.Proxy {
+	if route.provider != nil {
+		proxy, _ := pidProviderProxy(providers[*route.provider], route.proxy)
+		return proxy
+	}
+	if proxy := proxies[route.proxy]; proxy != nil && proxy.Type() >= C.Shadowsocks {
+		return proxy
+	}
+	return nil
+}
+
 func (matched pidRouteMatch) outbound(network C.NetWork) (C.Proxy, error) {
 	configMux.RLock()
 	defer configMux.RUnlock()
-	// 只在绑定时选定的来源中查找当前节点，允许订阅更新节点参数。
 	name := matched.route.proxy
-	var proxy C.Proxy
-	if matched.route.provider != nil {
-		proxy, _ = pidProviderProxy(providers[*matched.route.provider], name)
-	} else if candidate := proxies[name]; candidate != nil && candidate.Type() >= C.Shadowsocks {
-		proxy = candidate
-	}
+	proxy := matched.route.currentProxy()
 	if proxy == nil {
 		return nil, fmt.Errorf("proxy node %q for PID %d is unavailable", name, matched.pid)
 	}
 	if network == C.UDP && !proxy.SupportUDP() {
 		return nil, fmt.Errorf("proxy node %q for PID %d does not support UDP", name, matched.pid)
+	}
+	if session := matched.route.ipwoSession; session != "" {
+		return withPIDRouteIPWOSession(proxy, session)
 	}
 	return proxy, nil
 }
