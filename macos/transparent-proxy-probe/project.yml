@@ -1,0 +1,64 @@
+name: MihomoProxyProbe
+options:
+  deploymentTarget:
+    macOS: '15.0'
+settings:
+  base:
+    PROBE_BUNDLE_ID: one.metacubex.mihomo.proxyprobe
+    MARKETING_VERSION: '0.1'
+    CURRENT_PROJECT_VERSION: '1'
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  MihomoProxyProbe:
+    type: application
+    platform: macOS
+    sources: [App]
+    dependencies:
+      - target: ProxyProvider
+        embed: true
+      - sdk: NetworkExtension.framework
+      - sdk: SystemExtensions.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID)
+    info:
+      path: Generated/App-Info.plist
+      properties:
+        LSUIElement: true
+    entitlements:
+      path: Generated/App.entitlements
+      properties:
+        com.apple.developer.system-extension.install: true
+        com.apple.developer.networking.networkextension:
+          - app-proxy-provider
+  ProxyProvider:
+    type: system-extension
+    platform: macOS
+    sources: [Provider]
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - sdk: libbsm.tbd
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID).provider
+        PRODUCT_NAME: $(PRODUCT_BUNDLE_IDENTIFIER)
+        SKIP_INSTALL: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+    info:
+      path: Generated/Provider-Info.plist
+      properties:
+        CFBundlePackageType: SYSX
+        NSSystemExtensionUsageDescription: 记录指定测试进程的连接来源，用于验证 Mihomo 的 PID 分流。
+        NetworkExtension:
+          NEProviderClasses:
+            com.apple.networkextension.app-proxy: ProbeProvider
+    entitlements:
+      path: Generated/Provider.entitlements
+      properties:
+        com.apple.developer.networking.networkextension:
+          - app-proxy-provider
+schemes:
+  MihomoProxyProbe:
+    build:
+      targets:
+        MihomoProxyProbe: all

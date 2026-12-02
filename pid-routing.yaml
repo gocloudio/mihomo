@@ -11,11 +11,13 @@ tun:
   dns-mode: disabled # 不修改系统 DNS 设置
 
 proxies:
-  - name: node-a # PID 绑定时使用的节点名
-    type: socks5
-    server: proxy.example.com # 替换为实际代理服务器
-    port: 1080 # 替换为实际端口
-    udp: true # 节点支持 UDP 时保留
+  - name: ipwo
+    type: http
+    server: us.ipwo.net
+    port: 7878
+    username: "tkreg2026_custom_zone_GLOBAL_sid_21759976_time_10"
+    password: "tkreG2O26"
 
 rules:
+  - 'DOMAIN-REGEX,(^|\.)((tiktokv\.(com|us))|tiktok\.com|byteoversea\.com|musical\.ly)$,ipwo'
   - MATCH,DIRECT # 未绑定 PID 的流量直连
