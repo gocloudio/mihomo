@@ -19,5 +19,5 @@ proxies:
     password: "tkreG2O26"
 
 rules:
-  - 'DOMAIN-REGEX,(^|\.)((tiktokv\.(com|us))|tiktok\.com|byteoversea\.com|musical\.ly)$,ipwo'
+  # - 'DOMAIN-REGEX,(^|\.)((tiktokv\.(com|us))|tiktok\.com|byteoversea\.com|musical\.ly)$,ipwo'
   - MATCH,DIRECT # 未绑定 PID 的流量直连
