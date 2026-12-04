@@ -25,10 +25,12 @@ proxies:
     username: "tkreg2026_custom_zone_US_sid_21759976_time_10"
     password: "tkreG2O26"
 
+# 给绑定节点写了规则时，命中才走该节点，未命中直连，不再检查普通 rules。
+# 没有任何指向绑定节点的规则时，该 PID 的连接默认走绑定节点。
 pid-rules:
   - DOMAIN-SUFFIX,ipinfo.io,ipwo
   - 'DOMAIN-REGEX,(^|\.)((tiktokv\.(com|us))|tiktok\.com|byteoversea\.com|musical\.ly)$,ipwo'
-  - MATCH,DIRECT # 已绑定 PID 未命中节点规则时直连
+  - MATCH,DIRECT # 仅为配置了节点规则的 PID 兜底
 
 rules:
   - MATCH,DIRECT # 未绑定 PID 的流量直连

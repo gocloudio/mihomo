@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -205,7 +206,9 @@ func (route pidRoute) currentProxy() C.Proxy {
 func (matched pidRouteMatch) resolve(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
 	configMux.RLock()
 	defer configMux.RUnlock()
-	if len(pidRules) == 0 {
+	if !slices.ContainsFunc(pidRules, func(rule C.Rule) bool {
+		return rule.Adapter() == matched.route.proxy
+	}) {
 		proxy, err := matched.outbound(metadata.NetWork)
 		return proxy, nil, err
 	}

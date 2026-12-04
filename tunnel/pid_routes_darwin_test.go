@@ -117,6 +117,12 @@ func TestResolvePIDRules(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, ipwo, node)
 	require.Same(t, ordinary, rule)
+
+	UpdateRules([]C.Rule{ordinary}, []C.Rule{other, fallback}, nil, nil)
+	node, rule, err = resolveMetadata(&C.Metadata{Host: "example.com"}, &bound)
+	require.NoError(t, err)
+	require.Same(t, ipwo, node)
+	require.Nil(t, rule)
 }
 
 func TestPIDRoutePrunesExitedAndReusedProcesses(t *testing.T) {
