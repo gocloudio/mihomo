@@ -68,8 +68,8 @@ func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 	oldProxies, oldProviders := tunnel.Proxies(), tunnel.Providers()
 	t.Cleanup(func() { tunnel.UpdateProxies(oldProxies, oldProviders) })
 	tunnel.UpdateProxies(nodes, nil)
-	tunnel.UpdateRules([]C.Rule{R.NewMatch("fallback")}, nil, nil)
-	t.Cleanup(func() { tunnel.UpdateRules(nil, nil, nil) })
+	tunnel.UpdateRules([]C.Rule{R.NewMatch("fallback")}, nil, nil, nil)
+	t.Cleanup(func() { tunnel.UpdateRules(nil, nil, nil, nil) })
 	tunnel.OnRunning()
 	t.Cleanup(tunnel.OnSuspend)
 

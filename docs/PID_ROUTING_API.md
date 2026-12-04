@@ -40,6 +40,23 @@ curl --noproxy '*' -sS -i -X PUT "$controller/pid-routes/$pid" \
 
 对同一个 PID 再次调用绑定接口会覆盖原绑定，并清除该 PID 的 IPWO 会话设置。已有 TCP 连接仍使用原出站。UDP 需要出站节点支持 UDP，并使用已连接的 UDP 套接字。
 
+#### 给绑定节点配置规则
+
+```yaml
+pid-rules:
+  - DOMAIN-SUFFIX,tiktok.com,ipwo
+  - DOMAIN-SUFFIX,tiktokv.com,ipwo
+  - DOMAIN-SUFFIX,example.com,node-b
+  - MATCH,DIRECT
+
+rules:
+  - MATCH,DIRECT
+```
+
+绑定到 `ipwo` 的 PID 按配置顺序匹配目标为 `ipwo` 的规则和共用的 `MATCH,DIRECT`，跳过 `node-b` 的规则。没有匹配时直连。把 `MATCH,ipwo` 放到共用兜底前，可让绑定到 `ipwo` 的 PID 默认使用该节点。
+
+未绑定的连接照常匹配 `rules:`。省略 `pid-rules:` 或将其留空时，命中 PID 的连接继续直接使用绑定节点。域名规则需要 Mihomo 已获取目标域名，例如通过 TUN 的 DNS 映射或嗅探。
+
 ### 2. 设置 IPWO 粘性会话
 
 此步骤用于已绑定到 IPWO 账密 HTTP 或 SOCKS5 节点的 PID。普通节点可跳过。

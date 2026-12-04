@@ -10,6 +10,13 @@ tun:
   auto-detect-interface: true # 自动识别出口网卡
   dns-mode: disabled # 不修改系统 DNS 设置
 
+sniffer:
+  enable: true
+  parse-pure-ip: true
+  sniff:
+    TLS:
+      ports: [443]
+
 proxies:
   - name: ipwo
     type: http
@@ -18,6 +25,10 @@ proxies:
     username: "tkreg2026_custom_zone_US_sid_21759976_time_10"
     password: "tkreG2O26"
 
+pid-rules:
+  - DOMAIN-SUFFIX,ipinfo.io,ipwo
+  - 'DOMAIN-REGEX,(^|\.)((tiktokv\.(com|us))|tiktok\.com|byteoversea\.com|musical\.ly)$,ipwo'
+  - MATCH,DIRECT # 已绑定 PID 未命中节点规则时直连
+
 rules:
-  # - 'DOMAIN-REGEX,(^|\.)((tiktokv\.(com|us))|tiktok\.com|byteoversea\.com|musical\.ly)$,ipwo'
   - MATCH,DIRECT # 未绑定 PID 的流量直连

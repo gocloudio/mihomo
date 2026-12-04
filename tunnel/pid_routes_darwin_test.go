@@ -16,6 +16,7 @@ import (
 	N "github.com/metacubex/mihomo/common/net"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
+	R "github.com/metacubex/mihomo/rules/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,9 +26,10 @@ type pidTestProxy struct {
 	conn *net.UDPConn
 }
 
-func (p *pidTestProxy) Name() string        { return p.name }
-func (p *pidTestProxy) Type() C.AdapterType { return C.Socks5 }
-func (p *pidTestProxy) SupportUDP() bool    { return true }
+func (p *pidTestProxy) Name() string                     { return p.name }
+func (p *pidTestProxy) Type() C.AdapterType              { return C.Socks5 }
+func (p *pidTestProxy) SupportUDP() bool                 { return true }
+func (p *pidTestProxy) Unwrap(*C.Metadata, bool) C.Proxy { return nil }
 
 func (p *pidTestProxy) ListenPacketContext(context.Context, *C.Metadata) (C.PacketConn, error) {
 	return &pidTestPacketConn{EnhancePacketConn: N.NewEnhancePacketConn(p.conn), name: p.name}, nil
@@ -77,12 +79,44 @@ func TestPIDRouteKeepsProviderAfterReload(t *testing.T) {
 	configMux.RLock()
 	matched := pidRouteMatch{pid: pid, route: pidRoutes[pid]}
 	configMux.RUnlock()
-	node, err := matched.outbound(C.TCP)
+	metadata := &C.Metadata{NetWork: C.TCP}
+	node, _, err := matched.resolve(metadata, C.RuleMatchHelper{})
 	require.NoError(t, err)
 	require.Same(t, refreshed, node)
 	UpdateProxies(map[string]C.Proxy{global.name: global}, nil)
-	_, err = matched.outbound(C.TCP)
+	_, _, err = matched.resolve(metadata, C.RuleMatchHelper{})
 	require.ErrorContains(t, err, "is unavailable")
+}
+
+func TestResolvePIDRules(t *testing.T) {
+	ipwo := &pidTestProxy{name: "ipwo"}
+	direct := &pidTestProxy{name: "DIRECT"}
+	UpdateProxies(map[string]C.Proxy{"ipwo": ipwo, "DIRECT": direct}, nil)
+	t.Cleanup(func() {
+		UpdateRules(nil, nil, nil, nil)
+		UpdateProxies(nil, nil)
+	})
+	ordinary := R.NewMatch("ipwo")
+	other := R.NewMatch("other-node")
+	domain := R.NewDomainSuffix("tiktok.com", "ipwo")
+	fallback := R.NewMatch("DIRECT")
+	UpdateRules([]C.Rule{ordinary}, []C.Rule{other, domain, fallback}, nil, nil)
+
+	bound := pidRouteMatch{pid: 1, route: pidRoute{proxy: "ipwo"}}
+	node, rule, err := resolveMetadata(&C.Metadata{Host: "www.tiktok.com"}, &bound)
+	require.NoError(t, err)
+	require.Same(t, ipwo, node)
+	require.Same(t, domain, rule)
+
+	node, rule, err = resolveMetadata(&C.Metadata{Host: "example.com"}, &bound)
+	require.NoError(t, err)
+	require.Same(t, direct, node)
+	require.Same(t, fallback, rule)
+
+	node, rule, err = resolveMetadata(&C.Metadata{Host: "example.com"}, &pidRouteMatch{})
+	require.NoError(t, err)
+	require.Same(t, ipwo, node)
+	require.Same(t, ordinary, rule)
 }
 
 func TestPIDRoutePrunesExitedAndReusedProcesses(t *testing.T) {

@@ -45,6 +45,7 @@ var (
 	rules         []C.Rule
 	listeners     = make(map[string]C.InboundListener)
 	subRules      map[string][]C.Rule
+	pidRules      []C.Rule
 	proxies       = make(map[string]C.Proxy)
 	providers     map[string]P.ProxyProvider
 	ruleProviders map[string]P.RuleProvider
@@ -203,9 +204,10 @@ func Listeners() map[string]C.InboundListener {
 }
 
 // UpdateRules handle update rules
-func UpdateRules(newRules []C.Rule, newSubRule map[string][]C.Rule, rp map[string]P.RuleProvider) {
+func UpdateRules(newRules, newPIDRules []C.Rule, newSubRule map[string][]C.Rule, rp map[string]P.RuleProvider) {
 	configMux.Lock()
 	rules = newRules
+	pidRules = newPIDRules
 	ruleProviders = rp
 	subRules = newSubRule
 	configMux.Unlock()
@@ -408,8 +410,7 @@ func resolveMetadata(metadata *C.Metadata, pidMatch *pidRouteMatch) (proxy C.Pro
 	}
 	if pidMatch.pid != 0 {
 		metadata.ProcessID = pidMatch.pid
-		proxy, err = pidMatch.outbound(metadata.NetWork)
-		return
+		return pidMatch.resolve(metadata, helper)
 	}
 
 	switch mode {

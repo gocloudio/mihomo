@@ -202,9 +202,32 @@ func (route pidRoute) currentProxy() C.Proxy {
 	return nil
 }
 
-func (matched pidRouteMatch) outbound(network C.NetWork) (C.Proxy, error) {
+func (matched pidRouteMatch) resolve(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
 	configMux.RLock()
 	defer configMux.RUnlock()
+	if len(pidRules) == 0 {
+		proxy, err := matched.outbound(metadata.NetWork)
+		return proxy, nil, err
+	}
+	for _, rule := range pidRules {
+		target := rule.Adapter()
+		if target != matched.route.proxy && target != "DIRECT" {
+			continue
+		}
+		if ok, _ := rule.Match(metadata, helper); !ok {
+			continue
+		}
+		if target == "DIRECT" {
+			return proxies["DIRECT"], rule, nil
+		}
+		proxy, err := matched.outbound(metadata.NetWork)
+		return proxy, rule, err
+	}
+	return proxies["DIRECT"], nil, nil
+}
+
+// outbound resolves the node while configMux is held.
+func (matched pidRouteMatch) outbound(network C.NetWork) (C.Proxy, error) {
 	name := matched.route.proxy
 	proxy := matched.route.currentProxy()
 	if proxy == nil {

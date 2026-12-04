@@ -202,6 +202,7 @@ type Config struct {
 	Hosts         *trie.DomainTrie[resolver.HostValue]
 	Profile       *Profile
 	Rules         []C.Rule
+	PIDRules      []C.Rule
 	SubRules      map[string][]C.Rule
 	Users         []auth.AuthUser
 	Proxies       map[string]C.Proxy
@@ -454,6 +455,7 @@ type RawConfig struct {
 	Proxy         []map[string]any          `yaml:"proxies" json:"proxies"`
 	ProxyGroup    []map[string]any          `yaml:"proxy-groups" json:"proxy-groups"`
 	Rule          []string                  `yaml:"rules" json:"rule"`
+	PIDRules      []string                  `yaml:"pid-rules" json:"pid-rules"`
 	SubRules      map[string][]string       `yaml:"sub-rules" json:"sub-rules"`
 	Listeners     []map[string]any          `yaml:"listeners" json:"listeners"`
 	Hosts         map[string]any            `yaml:"hosts" json:"hosts"`
@@ -707,6 +709,10 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
 		return nil, err
 	}
 	config.Rules = rules
+	config.PIDRules, err = parseRules(rawCfg.PIDRules, proxies, ruleProviders, nil, "pid-rules")
+	if err != nil {
+		return nil, err
+	}
 
 	hosts, err := parseHosts(rawCfg)
 	if err != nil {
@@ -1105,7 +1111,15 @@ func parseRules(rulesConfig []string, proxies map[string]C.Proxy, ruleProviders 
 			return nil, fmt.Errorf("%s[%d] [%s] error: format invalid", format, idx, line)
 		}
 
-		if _, ok := proxies[target]; !ok {
+		if format == "pid-rules" {
+			if tp == "SUB-RULE" || (target == "DIRECT" && tp != "MATCH") {
+				return nil, fmt.Errorf("%s[%d] [%s] error: expected a node target or MATCH,DIRECT", format, idx, line)
+			}
+			// A subscription node may only become available after parsing.
+			if proxy := proxies[target]; proxy != nil && target != "DIRECT" && proxy.Type() < C.Shadowsocks {
+				return nil, fmt.Errorf("%s[%d] [%s] error: target [%s] is not a proxy node", format, idx, line, target)
+			}
+		} else if _, ok := proxies[target]; !ok {
 			if tp != "SUB-RULE" {
 				return nil, fmt.Errorf("%s[%d] [%s] error: proxy [%s] not found", format, idx, line, target)
 			} else if _, ok = subRules[target]; !ok {
