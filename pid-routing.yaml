@@ -15,7 +15,7 @@ proxies:
     type: http
     server: us.ipwo.net
     port: 7878
-    username: "tkreg2026_custom_zone_GLOBAL_sid_21759976_time_10"
+    username: "tkreg2026_custom_zone_US_sid_21759976_time_10"
     password: "tkreG2O26"
 
 rules:
