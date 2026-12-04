@@ -56,7 +56,7 @@ rules:
   - MATCH,DIRECT
 ```
 
-绑定到 `ipwo` 的 PID 按配置顺序匹配目标为 `ipwo` 的规则和共用的 `MATCH,DIRECT`，跳过 `node-b` 的规则。没有匹配时直连。把 `MATCH,ipwo` 放到共用兜底前，可让绑定到 `ipwo` 的 PID 默认使用该节点。
+绑定到 `ipwo` 的 PID 按配置顺序匹配目标为 `ipwo` 或 `DIRECT` 的规则，跳过 `node-b` 的规则。没有匹配时直连。可用 `DST-PORT,53,DIRECT` 等规则保留指定直连流量；把 `MATCH,ipwo` 放到兜底位置，可让绑定到 `ipwo` 的 PID 默认使用该节点。
 
 如果 `pid-rules:` 中没有任何一条规则的目标是绑定节点，该 PID 的连接默认全部走绑定节点。其他节点的规则和单独存在的 `MATCH,DIRECT` 都不会开启该节点的过滤。未绑定的连接照常匹配 `rules:`。域名规则需要 Mihomo 已获取目标域名，例如通过 TUN 的 DNS 映射或嗅探。
 
@@ -102,7 +102,7 @@ curl --noproxy '*' -sS -i -X PUT "$controller/source-routes/$source/ipwo" \
   --data '{"sid":"01234567","time":30}'
 ```
 
-来源绑定仅影响 `mode: rule` 下进入该实例 TUN 的连接。PID 匹配优先于来源 IP 匹配，未命中时继续使用普通 `rules:`。来源绑定与 PID 绑定共用 `pid-rules:` 的节点选择和 `MATCH,DIRECT` 语义，因此可以只让指定域名走代理，其他流量（包括 DNS）保持直连。重复绑定同一来源会清除其旧会话；已有 TCP 连接和 UDP 会话继续使用原出站。删除接口为 `DELETE /source-routes/{source}`。
+来源绑定仅影响 `mode: rule` 下进入该实例 TUN 的连接。PID 匹配优先于来源 IP 匹配，未命中时继续使用普通 `rules:`。来源绑定与 PID 绑定共用 `pid-rules:` 的节点选择和 `DIRECT` 规则语义，因此可以只让指定域名走代理，或用 `MATCH,ipwo` 作为兜底并保留 DNS 等指定直连流量。重复绑定同一来源会清除其旧会话；已有 TCP 连接和 UDP 会话继续使用原出站。删除接口为 `DELETE /source-routes/{source}`。
 
 ## 常见错误
 

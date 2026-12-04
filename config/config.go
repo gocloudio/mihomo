@@ -1112,8 +1112,8 @@ func parseRules(rulesConfig []string, proxies map[string]C.Proxy, ruleProviders 
 		}
 
 		if format == "pid-rules" {
-			if tp == "SUB-RULE" || (target == "DIRECT" && tp != "MATCH") {
-				return nil, fmt.Errorf("%s[%d] [%s] error: expected a node target or MATCH,DIRECT", format, idx, line)
+			if tp == "SUB-RULE" {
+				return nil, fmt.Errorf("%s[%d] [%s] error: expected a node target or DIRECT", format, idx, line)
 			}
 			// A subscription node may only become available after parsing.
 			if proxy := proxies[target]; proxy != nil && target != "DIRECT" && proxy.Type() < C.Shadowsocks {

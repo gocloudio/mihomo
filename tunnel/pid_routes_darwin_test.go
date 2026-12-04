@@ -99,14 +99,21 @@ func TestResolvePIDRules(t *testing.T) {
 	ordinary := R.NewMatch("ipwo")
 	other := R.NewMatch("other-node")
 	domain := R.NewDomainSuffix("tiktok.com", "ipwo")
+	dnsDirect, err := R.NewPort("53", "DIRECT", C.DstPort)
+	require.NoError(t, err)
 	fallback := R.NewMatch("DIRECT")
-	UpdateRules([]C.Rule{ordinary}, []C.Rule{other, domain, fallback}, nil, nil)
+	UpdateRules([]C.Rule{ordinary}, []C.Rule{other, dnsDirect, domain, fallback}, nil, nil)
 
 	bound := pidRouteMatch{pid: 1, route: pidRoute{routeTarget: routeTarget{proxy: "ipwo"}}}
 	node, rule, err := resolveMetadata(&C.Metadata{Host: "www.tiktok.com"}, &bound)
 	require.NoError(t, err)
 	require.Same(t, ipwo, node)
 	require.Same(t, domain, rule)
+
+	node, rule, err = resolveMetadata(&C.Metadata{Host: "dns.example.com", DstPort: 53}, &bound)
+	require.NoError(t, err)
+	require.Same(t, direct, node)
+	require.Same(t, dnsDirect, rule)
 
 	node, rule, err = resolveMetadata(&C.Metadata{Host: "example.com"}, &bound)
 	require.NoError(t, err)
