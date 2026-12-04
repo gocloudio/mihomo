@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -165,6 +166,53 @@ func TestPIDRoutesChooseConcreteNodes(t *testing.T) {
 	clientA(acceptTUN, "test_sid_123_custom_zone_US_sid_12345678_time_60:proxy-pass")
 	request(http.MethodPut, pidA, `{"proxy":"ipwo"}`, "test-secret", http.StatusNoContent)
 	clientA(acceptTUN, "test_sid_123_custom_zone_US_sid_87654321_time_10:proxy-pass")
+
+	requestSource := func(method, source, suffix, body, token string, status int) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/source-routes/"+source+suffix, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+	}
+	clientSource := func(source, want string) {
+		t.Helper()
+		conn, err := net.DialTimeout("tcp4", listener.Addr().String(), 5*time.Second)
+		require.NoError(t, err)
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		require.NoError(t, listener.SetDeadline(time.Now().Add(5*time.Second)))
+		serverConn, err := listener.AcceptTCP()
+		require.NoError(t, err)
+		defer serverConn.Close()
+		meta := M.Metadata{
+			Source:      M.ParseSocksaddr(source),
+			Destination: M.ParseSocksaddr(serverConn.LocalAddr().String()),
+		}
+		go func() { _ = acceptTUN.NewConnection(context.Background(), serverConn, meta) }()
+		line, err := bufio.NewReader(conn).ReadString('\n')
+		require.NoError(t, err)
+		require.Equal(t, want+"\n", line)
+	}
+
+	const sourceA = "192.168.64.5"
+	const sourceB = "192.168.64.6"
+	for _, source := range []netip.Addr{netip.MustParseAddr(sourceA), netip.MustParseAddr(sourceB)} {
+		t.Cleanup(func() { tunnel.DeleteSourceRoute(source) })
+	}
+	requestSource(http.MethodPut, "invalid", "", `{"proxy":"ipwo"}`, "test-secret", http.StatusBadRequest)
+	requestSource(http.MethodPut, sourceA, "", `{"proxy":"ipwo"}`, "wrong", http.StatusUnauthorized)
+	requestSource(http.MethodPut, sourceA, "/ipwo", session, "test-secret", http.StatusBadRequest)
+	requestSource(http.MethodPut, sourceA, "", `{"proxy":"ipwo"}`, "test-secret", http.StatusNoContent)
+	requestSource(http.MethodPut, sourceA, "/ipwo", session, "test-secret", http.StatusNoContent)
+	clientSource(sourceA+":51001", "test_sid_123_custom_zone_US_sid_01234567_time_30:proxy-pass")
+	requestSource(http.MethodPut, sourceB, "", `{"proxy":"node-a"}`, "test-secret", http.StatusNoContent)
+	clientSource(sourceB+":51002", "node-a")
+	requestSource(http.MethodDelete, sourceA, "", "", "test-secret", http.StatusNoContent)
+	clientSource(sourceA+":51003", "fallback")
+	requestSource(http.MethodPut, sourceA, "", `{"proxy":"ipwo"}`, "test-secret", http.StatusNoContent)
+	clientSource(sourceA+":51004", "test_sid_123_custom_zone_US_sid_87654321_time_10:proxy-pass")
 }
 
 func TestPIDRouteClient(t *testing.T) {

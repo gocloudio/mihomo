@@ -135,6 +135,9 @@ func router(isDebug bool, secret string, dohServer string, cors Cors) *chi.Mux {
 			r.Put("/pid-routes/{pid}", updatePIDRoute)
 			r.Put("/pid-routes/{pid}/ipwo", updatePIDRouteIPWO)
 			r.Delete("/pid-routes/{pid}", updatePIDRoute)
+			r.Put("/source-routes/{source}", updateSourceRoute)
+			r.Put("/source-routes/{source}/ipwo", updateSourceRouteIPWO)
+			r.Delete("/source-routes/{source}", updateSourceRoute)
 		}
 		r.Mount("/connections", connectionRouter())
 		r.Mount("/providers/proxies", proxyProviderRouter())

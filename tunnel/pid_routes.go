@@ -14,11 +14,19 @@ import (
 	P "github.com/metacubex/mihomo/constant/provider"
 )
 
-type pidRoute struct {
-	startTime   uint64
+type routeTarget struct {
 	proxy       string
 	provider    *string // nil 表示配置中的全局节点。
 	ipwoSession string
+}
+
+type pidRoute struct {
+	startTime uint64
+	routeTarget
+}
+
+type sourceRoute struct {
+	routeTarget
 }
 
 type pidRouteMatch struct {
@@ -27,11 +35,17 @@ type pidRouteMatch struct {
 	destination netip.AddrPort
 }
 
+type sourceRouteMatch struct {
+	source netip.Addr
+	route  sourceRoute
+}
+
 const pidRouteCleanupInterval = 30 * time.Second
 
-// PID 绑定和清理定时器与代理节点、订阅表共用 configMux。
+// PID/source 绑定和清理定时器与代理节点、订阅表共用 configMux。
 var (
 	pidRoutes       = make(map[int32]pidRoute)
+	sourceRoutes    = make(map[netip.Addr]sourceRoute)
 	pidRouteCleanup *time.Timer
 )
 
@@ -47,7 +61,10 @@ func SetPIDRoute(pid int32, name string) error {
 	if !ok {
 		return fmt.Errorf("expected a unique proxy node, got %q", name)
 	}
-	pidRoutes[pid] = pidRoute{startTime: startTime, proxy: name, provider: provider}
+	pidRoutes[pid] = pidRoute{
+		startTime:   startTime,
+		routeTarget: routeTarget{proxy: name, provider: provider},
+	}
 	if pidRouteCleanup == nil {
 		pidRouteCleanup = time.AfterFunc(pidRouteCleanupInterval, prunePIDRoutes)
 	}
@@ -59,6 +76,31 @@ func DeletePIDRoute(pid int32) {
 	configMux.Lock()
 	defer configMux.Unlock()
 	delete(pidRoutes, pid)
+}
+
+// SetSourceRoute 将 TUN 来源 IP 绑定到具体节点，重复设置时覆盖旧绑定和会话。
+func SetSourceRoute(source netip.Addr, name string) error {
+	if !source.IsValid() {
+		return errors.New("invalid source IP")
+	}
+	source = source.Unmap()
+	configMux.Lock()
+	defer configMux.Unlock()
+	provider, ok := pidRouteProvider(name)
+	if !ok {
+		return fmt.Errorf("expected a unique proxy node, got %q", name)
+	}
+	sourceRoutes[source] = sourceRoute{
+		routeTarget: routeTarget{proxy: name, provider: provider},
+	}
+	return nil
+}
+
+// DeleteSourceRoute 删除来源 IP 绑定。已建立的连接继续使用原来的出站。
+func DeleteSourceRoute(source netip.Addr) {
+	configMux.Lock()
+	defer configMux.Unlock()
+	delete(sourceRoutes, source.Unmap())
 }
 
 // SetPIDRouteIPWO sets the session for new connections on an existing PID route.
@@ -89,6 +131,34 @@ func SetPIDRouteIPWO(pid int32, sid string, minutes int) error {
 	}
 	route.ipwoSession = session
 	pidRoutes[pid] = route
+	return nil
+}
+
+// SetSourceRouteIPWO sets the session for new connections on a source-IP route.
+func SetSourceRouteIPWO(source netip.Addr, sid string, minutes int) error {
+	if len(sid) != 8 || strings.Trim(sid, "0123456789") != "" {
+		return errors.New("IPWO sid must be an 8-digit string")
+	}
+	if minutes < 1 || minutes > 180 {
+		return errors.New("IPWO time must be between 1 and 180 minutes")
+	}
+	source = source.Unmap()
+	configMux.Lock()
+	defer configMux.Unlock()
+	route, ok := sourceRoutes[source]
+	if !ok {
+		return fmt.Errorf("source %s has no proxy binding", source)
+	}
+	proxy := route.currentProxy()
+	if proxy == nil {
+		return fmt.Errorf("proxy node %q for source %s is unavailable", route.proxy, source)
+	}
+	session := fmt.Sprintf("_sid_%s_time_%d", sid, minutes)
+	if _, err := withPIDRouteIPWOSession(proxy, session); err != nil {
+		return err
+	}
+	route.ipwoSession = session
+	sourceRoutes[source] = route
 	return nil
 }
 
@@ -191,8 +261,25 @@ func matchPIDRoute(metadata *C.Metadata) (pidRouteMatch, error) {
 	return matched, nil
 }
 
+func matchSourceRoute(metadata *C.Metadata) sourceRouteMatch {
+	if metadata.Type != C.TUN || metadata.SpecialProxy != "" || mode == Direct || mode == Global {
+		return sourceRouteMatch{}
+	}
+	source := metadata.SrcIP.Unmap()
+	if !source.IsValid() {
+		return sourceRouteMatch{}
+	}
+	configMux.RLock()
+	defer configMux.RUnlock()
+	route, ok := sourceRoutes[source]
+	if !ok {
+		return sourceRouteMatch{}
+	}
+	return sourceRouteMatch{source: source, route: route}
+}
+
 // 只在绑定时选定的来源中查找当前节点。调用时须持有 configMux。
-func (route pidRoute) currentProxy() C.Proxy {
+func (route routeTarget) currentProxy() C.Proxy {
 	if route.provider != nil {
 		proxy, _ := pidProviderProxy(providers[*route.provider], route.proxy)
 		return proxy
@@ -203,18 +290,18 @@ func (route pidRoute) currentProxy() C.Proxy {
 	return nil
 }
 
-func (matched pidRouteMatch) resolve(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
+func (route routeTarget) resolve(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
 	configMux.RLock()
 	defer configMux.RUnlock()
 	if !slices.ContainsFunc(pidRules, func(rule C.Rule) bool {
-		return rule.Adapter() == matched.route.proxy
+		return rule.Adapter() == route.proxy
 	}) {
-		proxy, err := matched.outbound(metadata.NetWork)
+		proxy, err := route.outbound(metadata.NetWork)
 		return proxy, nil, err
 	}
 	for _, rule := range pidRules {
 		target := rule.Adapter()
-		if target != matched.route.proxy && target != "DIRECT" {
+		if target != route.proxy && target != "DIRECT" {
 			continue
 		}
 		if ok, _ := rule.Match(metadata, helper); !ok {
@@ -223,23 +310,30 @@ func (matched pidRouteMatch) resolve(metadata *C.Metadata, helper C.RuleMatchHel
 		if target == "DIRECT" {
 			return proxies["DIRECT"], rule, nil
 		}
-		proxy, err := matched.outbound(metadata.NetWork)
+		proxy, err := route.outbound(metadata.NetWork)
 		return proxy, rule, err
 	}
 	return proxies["DIRECT"], nil, nil
 }
 
+func (matched pidRouteMatch) resolve(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
+	return matched.route.routeTarget.resolve(metadata, helper)
+}
+
+func (matched sourceRouteMatch) resolve(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
+	return matched.route.routeTarget.resolve(metadata, helper)
+}
+
 // outbound resolves the node while configMux is held.
-func (matched pidRouteMatch) outbound(network C.NetWork) (C.Proxy, error) {
-	name := matched.route.proxy
-	proxy := matched.route.currentProxy()
+func (route routeTarget) outbound(network C.NetWork) (C.Proxy, error) {
+	proxy := route.currentProxy()
 	if proxy == nil {
-		return nil, fmt.Errorf("proxy node %q for PID %d is unavailable", name, matched.pid)
+		return nil, fmt.Errorf("proxy node %q is unavailable", route.proxy)
 	}
 	if network == C.UDP && !proxy.SupportUDP() {
-		return nil, fmt.Errorf("proxy node %q for PID %d does not support UDP", name, matched.pid)
+		return nil, fmt.Errorf("proxy node %q does not support UDP", route.proxy)
 	}
-	if session := matched.route.ipwoSession; session != "" {
+	if session := route.ipwoSession; session != "" {
 		return withPIDRouteIPWOSession(proxy, session)
 	}
 	return proxy, nil

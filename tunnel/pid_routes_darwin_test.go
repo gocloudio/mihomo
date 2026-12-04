@@ -102,7 +102,7 @@ func TestResolvePIDRules(t *testing.T) {
 	fallback := R.NewMatch("DIRECT")
 	UpdateRules([]C.Rule{ordinary}, []C.Rule{other, domain, fallback}, nil, nil)
 
-	bound := pidRouteMatch{pid: 1, route: pidRoute{proxy: "ipwo"}}
+	bound := pidRouteMatch{pid: 1, route: pidRoute{routeTarget: routeTarget{proxy: "ipwo"}}}
 	node, rule, err := resolveMetadata(&C.Metadata{Host: "www.tiktok.com"}, &bound)
 	require.NoError(t, err)
 	require.Same(t, ipwo, node)

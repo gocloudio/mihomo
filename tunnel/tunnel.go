@@ -412,6 +412,9 @@ func resolveMetadata(metadata *C.Metadata, pidMatch *pidRouteMatch) (proxy C.Pro
 		metadata.ProcessID = pidMatch.pid
 		return pidMatch.resolve(metadata, helper)
 	}
+	if sourceMatch := matchSourceRoute(metadata); sourceMatch.source.IsValid() {
+		return sourceMatch.resolve(metadata, helper)
+	}
 
 	switch mode {
 	case Direct:

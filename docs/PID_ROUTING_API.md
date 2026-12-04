@@ -1,6 +1,6 @@
 # macOS PID 路由 API
 
-Mihomo 的本地控制器提供三个接口，用于把进程绑定到代理节点、设置 IPWO 粘性会话，以及删除绑定。
+Mihomo 的本地控制器提供按进程 PID 和 TUN 来源 IP 绑定代理节点、设置 IPWO 粘性会话，以及删除绑定的接口。来源 IP 绑定适用于虚拟机或其他没有宿主机进程 PID 的 TUN 客户端。
 
 ## 调用前准备
 
@@ -15,8 +15,11 @@ Mihomo 的本地控制器提供三个接口，用于把进程绑定到代理节�
 | `PUT /pid-routes/{pid}` | `{"proxy":"node-a"}` | 绑定或更换代理节点。 |
 | `PUT /pid-routes/{pid}/ipwo` | `{"sid":"01234567","time":30}` | 为已绑定的 PID 设置 IPWO 会话。 |
 | `DELETE /pid-routes/{pid}` | 无 | 删除绑定和会话设置。 |
+| `PUT /source-routes/{source}` | `{"proxy":"node-a"}` | 绑定或更换 TUN 来源 IP 的代理节点。 |
+| `PUT /source-routes/{source}/ipwo` | `{"sid":"01234567","time":30}` | 为已绑定的来源 IP 设置 IPWO 会话。 |
+| `DELETE /source-routes/{source}` | 无 | 删除来源 IP 绑定和会话设置。 |
 
-三个接口成功时均返回 `204 No Content`，响应体为空。绑定和会话设置保存在内存中。Mihomo 或应用重启后，需要为当前 PID 重新登记。当前没有查询 PID 绑定的 `GET` 接口。
+这些接口成功时均返回 `204 No Content`，响应体为空。绑定和会话设置保存在内存中。Mihomo 或应用重启后，需要为当前 PID 或来源 IP 重新登记。当前没有查询绑定的 `GET` 接口。
 
 ## 调用示例
 
@@ -84,6 +87,22 @@ curl --noproxy '*' -sS -i -X DELETE "$controller/pid-routes/$pid" \
 ```
 
 PID 没有绑定时，删除也返回 `204`。后续新连接恢复按普通规则分流，已有 TCP 连接继续使用原出站。
+
+### 4. 按 TUN 来源 IP 绑定和设置会话
+
+把 `source` 换成虚拟机或其他 TUN 客户端的实际来源地址，例如 `192.168.64.5`：
+
+```sh
+source=192.168.64.5
+curl --noproxy '*' -sS -i -X PUT "$controller/source-routes/$source" \
+  -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
+  --data '{"proxy":"ipwo"}'
+curl --noproxy '*' -sS -i -X PUT "$controller/source-routes/$source/ipwo" \
+  -H "Authorization: Bearer $secret" -H 'Content-Type: application/json' \
+  --data '{"sid":"01234567","time":30}'
+```
+
+来源绑定仅影响 `mode: rule` 下进入该实例 TUN 的连接。PID 匹配优先于来源 IP 匹配，未命中时继续使用普通 `rules:`。来源绑定与 PID 绑定共用 `pid-rules:` 的节点选择和 `MATCH,DIRECT` 语义，因此可以只让指定域名走代理，其他流量（包括 DNS）保持直连。重复绑定同一来源会清除其旧会话；已有 TCP 连接和 UDP 会话继续使用原出站。删除接口为 `DELETE /source-routes/{source}`。
 
 ## 常见错误
 
