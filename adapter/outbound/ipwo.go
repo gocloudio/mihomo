@@ -19,6 +19,13 @@ func ipwoSessionUsername(username, session string) string {
 
 // WithIPWOSession copies the adapter so concurrent connections can use different credentials.
 func WithIPWOSession(node C.ProxyAdapter, session string) (C.ProxyAdapter, error) {
+	if wrapper, ok := node.(*autoCloseProxyAdapter); ok {
+		sessionNode, err := WithIPWOSession(wrapper.ProxyAdapter, session)
+		if err != nil {
+			return nil, err
+		}
+		return NewAutoCloseProxyAdapter(sessionNode.(ProxyAdapter)), nil
+	}
 	switch node := node.(type) {
 	case *Socks5:
 		if node.user != "" && node.pass != "" {
